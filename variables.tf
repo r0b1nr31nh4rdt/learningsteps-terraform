@@ -43,3 +43,9 @@ variable "db_name" {
   type        = string
   default     = "learning_journal"
 }
+
+variable "vm_size" {
+  description = "VM size auf Policy kompatible Größe festlegen"
+  type        = string
+  default     = "Standard_D2s_v6"
+}
