@@ -3,10 +3,10 @@
   "contentVersion": "1.0.0.0",
   "parameters": {
     "PlaybookName": {
-      "type": "string"
+      "type": "String"
     },
     "NsgName": {
-      "type": "string"
+      "type": "String"
     }
   },
   "variables": {
@@ -154,11 +154,11 @@
   ],
   "outputs": {
     "PlaybookResourceId": {
-      "type": "string",
+      "type": "String",
       "value": "[resourceId('Microsoft.Logic/workflows', parameters('PlaybookName'))]"
     },
     "PlaybookPrincipalId": {
-      "type": "string",
+      "type": "String",
       "value": "[reference(resourceId('Microsoft.Logic/workflows', parameters('PlaybookName')), '2017-07-01', 'Full').identity.principalId]"
     }
   }

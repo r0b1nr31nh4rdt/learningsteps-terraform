@@ -84,22 +84,6 @@ resource "azurerm_network_security_rule" "allow_https" {
   network_security_group_name = azurerm_network_security_group.app.name
 }
 
-# One-time migration from inline rules: adopt the existing rules into state
-# instead of recreating them. Can be removed after the first successful apply.
-import {
-  to = azurerm_network_security_rule.allow_ssh
-  id = "${azurerm_network_security_group.app.id}/securityRules/allow-ssh"
-}
-
-import {
-  to = azurerm_network_security_rule.allow_http
-  id = "${azurerm_network_security_group.app.id}/securityRules/allow-http"
-}
-
-import {
-  to = azurerm_network_security_rule.allow_https
-  id = "${azurerm_network_security_group.app.id}/securityRules/allow-https"
-}
 
 resource "azurerm_subnet_network_security_group_association" "app" {
   subnet_id                 = azurerm_subnet.app.id

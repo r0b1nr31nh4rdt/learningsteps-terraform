@@ -159,8 +159,8 @@ resource "azurerm_resource_group_template_deployment" "block_ip_playbook" {
   template_content = file("${path.module}/templates/block-ip-playbook.json")
 
   parameters_content = jsonencode({
-    PlaybookName = { value = "playbook-block-ip-${var.prefix}" }
-    NsgName      = { value = azurerm_network_security_group.app.name }
+    playbookName = { value = "playbook-block-ip-${var.prefix}" }
+    nsgName      = { value = azurerm_network_security_group.app.name }
   })
 
   depends_on = [azurerm_sentinel_log_analytics_workspace_onboarding.main]

@@ -40,6 +40,9 @@ resource "azurerm_linux_virtual_machine" "vm" {
     azurerm_network_interface.vm.id
   ]
 
+  # Azure enables this automatically; set it explicitly so plan shows no drift
+  vm_agent_platform_updates_enabled = true
+
   admin_ssh_key {
     username   = var.vm_admin_username
     public_key = var.vm_admin_ssh_key
