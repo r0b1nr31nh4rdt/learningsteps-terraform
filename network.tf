@@ -23,16 +23,19 @@ resource "azurerm_network_security_group" "app" {
   resource_group_name = azurerm_resource_group.main.name
 
   # Priorities 100-199 are reserved for Sentinel's auto-block playbook
-  # (templates/block-ip-playbook.json creates "sentinel-block-<ip>" deny
-  # rules at priority 100). Found by testing: with the allow-* rules
+  # (templates/block-ip-playbook.json maintains ONE deny rule
+  # "sentinel-blocklist" at priority 100 and appends each attacker IP to its
+  # sourceAddressPrefixes; one rule per IP at a fixed priority failed with
+  # SecurityRuleConflict from the second IP on). Found by testing: with the allow-* rules
   # originally at 100/110/120 and the deny rule at 200, the lower-numbered
   # (higher-precedence) allow-* rules always won and the auto-block was
   # silently a no-op — confirmed live (SSH and the app both remained
   # reachable from a "blocked" IP). Baseline allow rules now start at 1000
   # so the auto-block deny rule always evaluates first.
+  #
   # No inline security_rule blocks on purpose: as soon as one is defined here,
   # Terraform owns the NSG's entire rule list and deletes every rule it
-  # doesn't know about, including Sentinel's "sentinel-block-<ip>" rules.
+  # doesn't know about, including Sentinel's "sentinel-blocklist" rule.
   # The baseline rules are separate azurerm_network_security_rule resources
   # below, so Terraform only manages those and leaves Sentinel's alone.
 
