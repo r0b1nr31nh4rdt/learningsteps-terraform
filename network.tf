@@ -30,46 +30,75 @@ resource "azurerm_network_security_group" "app" {
   # silently a no-op — confirmed live (SSH and the app both remained
   # reachable from a "blocked" IP). Baseline allow rules now start at 1000
   # so the auto-block deny rule always evaluates first.
-  security_rule {
-    name                       = "allow-ssh"
-    priority                   = 1000
-    direction                  = "Inbound"
-    access                     = "Allow"
-    protocol                   = "Tcp"
-    source_port_range          = "*"
-    destination_port_range     = "22"
-    source_address_prefix      = var.admin_ip
-    destination_address_prefix = "*"
-  }
-
-  security_rule {
-    name                       = "allow-http"
-    priority                   = 1010
-    direction                  = "Inbound"
-    access                     = "Allow"
-    protocol                   = "Tcp"
-    source_port_range          = "*"
-    destination_port_range     = "80"
-    source_address_prefix      = "*"
-    destination_address_prefix = "*"
-  }
-
-  security_rule {
-    name                       = "allow-https"
-    priority                   = 1020
-    direction                  = "Inbound"
-    access                     = "Allow"
-    protocol                   = "Tcp"
-    source_port_range          = "*"
-    destination_port_range     = "443"
-    source_address_prefix      = "*"
-    destination_address_prefix = "*"
-  }
+  # No inline security_rule blocks on purpose: as soon as one is defined here,
+  # Terraform owns the NSG's entire rule list and deletes every rule it
+  # doesn't know about, including Sentinel's "sentinel-block-<ip>" rules.
+  # The baseline rules are separate azurerm_network_security_rule resources
+  # below, so Terraform only manages those and leaves Sentinel's alone.
 
   # Azure Policy adds a created-on tag after creation; ignore it so plan stays clean
   lifecycle {
     ignore_changes = [tags["created-on"]]
   }
+}
+
+resource "azurerm_network_security_rule" "allow_ssh" {
+  name                        = "allow-ssh"
+  priority                    = 1000
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_range      = "22"
+  source_address_prefix       = var.admin_ip
+  destination_address_prefix  = "*"
+  resource_group_name         = azurerm_resource_group.main.name
+  network_security_group_name = azurerm_network_security_group.app.name
+}
+
+resource "azurerm_network_security_rule" "allow_http" {
+  name                        = "allow-http"
+  priority                    = 1010
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_range      = "80"
+  source_address_prefix       = "*"
+  destination_address_prefix  = "*"
+  resource_group_name         = azurerm_resource_group.main.name
+  network_security_group_name = azurerm_network_security_group.app.name
+}
+
+resource "azurerm_network_security_rule" "allow_https" {
+  name                        = "allow-https"
+  priority                    = 1020
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_range      = "443"
+  source_address_prefix       = "*"
+  destination_address_prefix  = "*"
+  resource_group_name         = azurerm_resource_group.main.name
+  network_security_group_name = azurerm_network_security_group.app.name
+}
+
+# One-time migration from inline rules: adopt the existing rules into state
+# instead of recreating them. Can be removed after the first successful apply.
+import {
+  to = azurerm_network_security_rule.allow_ssh
+  id = "${azurerm_network_security_group.app.id}/securityRules/allow-ssh"
+}
+
+import {
+  to = azurerm_network_security_rule.allow_http
+  id = "${azurerm_network_security_group.app.id}/securityRules/allow-http"
+}
+
+import {
+  to = azurerm_network_security_rule.allow_https
+  id = "${azurerm_network_security_group.app.id}/securityRules/allow-https"
 }
 
 resource "azurerm_subnet_network_security_group_association" "app" {
