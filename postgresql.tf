@@ -1,30 +1,29 @@
 resource "azurerm_postgresql_flexible_server" "main" {
   name                   = "psql-${var.prefix}"
-  location               = azurerm_resource_group.main.location
+  location               = var.db_location
   resource_group_name    = azurerm_resource_group.main.name
   version                = "16"
   administrator_login    = var.db_admin_username
   administrator_password = var.db_admin_password
   sku_name               = "B_Standard_B1ms"
   storage_mb             = 32768
-  zone                   = "1"
+  # No fixed zone: Azure picks one with capacity.
 
-  # Public by design at baseline — Day 4 migrates this to Private Link
-  # live. Do not add public_network_access_enabled/delegated_subnet_id/
-  # private_dns_zone_id here; that migration is the whole point of the
-  # exercise. See handbook.md Day 4.
+  # Day 4: VNet Integration, no public endpoint. The server lives in
+  # var.db_location (West Europe: SkuNotAvailable for this subscription) inside
+  # its own VNet, peered with the main VNet (network.tf). Changing these on an
+  # existing server forces Terraform to destroy and recreate it (backup first!).
+  public_network_access_enabled = false
+  delegated_subnet_id           = azurerm_subnet.db.id
+  private_dns_zone_id           = azurerm_private_dns_zone.postgres.id
 
-  # Azure Policy adds a created-on tag after creation; ignore it so plan stays clean
+  depends_on = [azurerm_private_dns_zone_virtual_network_link.postgres_db]
+
+  # Azure Policy adds a created-on tag after creation; ignore it so plan stays clean.
+  # zone: not pinned, Azure picks one with capacity; don't fight its choice.
   lifecycle {
-    ignore_changes = [tags["created-on"]]
+    ignore_changes = [tags["created-on"], zone]
   }
-}
-
-resource "azurerm_postgresql_flexible_server_firewall_rule" "allow_all" {
-  name             = "allow-all"
-  server_id        = azurerm_postgresql_flexible_server.main.id
-  start_ip_address = "0.0.0.0"
-  end_ip_address   = "255.255.255.255"
 }
 
 resource "azurerm_postgresql_flexible_server_database" "app" {

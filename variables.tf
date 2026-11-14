@@ -49,3 +49,8 @@ variable "vm_size" {
   type        = string
   default     = "Standard_D2s_v6"
 }
+variable "db_location" {
+  description = "Region of the PostgreSQL server (own peered VNet, see network.tf). Not westeurope: SkuNotAvailable for this subscription (also swedencentral/northeurope; germanywestcentral is restricted). Tested 2026-11-13: francecentral works."
+  type        = string
+  default     = "francecentral"
+}

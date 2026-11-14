@@ -93,7 +93,95 @@ resource "azurerm_subnet_network_security_group_association" "app" {
   network_security_group_id = azurerm_network_security_group.app.id
 }
 
-# Day 4's Private Link migration adds a dedicated delegated subnet for
-# PostgreSQL plus a private DNS zone here (azurerm_subnet.db,
-# azurerm_private_dns_zone.postgres, azurerm_private_dns_zone_virtual_network_link.postgres)
-# — deliberately not part of the baseline. See handbook.md Day 4.
+# ── Day 4: Database isolation (VNet Integration in a peered VNet) ────────────
+# Handbook: VNet Integration in a delegated snet-db of the main VNet. That needs
+# the DB in the VNet's region, and West Europe gives this subscription
+# SkuNotAvailable for PostgreSQL (2026-11-12/13). A Private Endpoint from West
+# Europe to a DB elsewhere failed with InternalServerError on its NIC every time
+# (2026-11-14). So: the DB gets its own VNet in var.db_location with the
+# delegated subnet, peered with the main VNet. Same isolation as the handbook
+# (no public access, private IP only), the VM reaches it over the peering.
+resource "azurerm_virtual_network" "db" {
+  name                = "vnet-${var.prefix}-db"
+  location            = var.db_location
+  resource_group_name = azurerm_resource_group.main.name
+  address_space       = ["10.1.0.0/16"] # must not overlap the main VNet (10.0.0.0/16)
+
+  # Azure Policy adds a created-on tag after creation; ignore it so plan stays clean
+  lifecycle {
+    ignore_changes = [tags["created-on"]]
+  }
+}
+
+resource "azurerm_subnet" "db" {
+  name                 = "snet-db"
+  resource_group_name  = azurerm_resource_group.main.name
+  virtual_network_name = azurerm_virtual_network.db.name
+  address_prefixes     = ["10.1.1.0/24"]
+
+  # Azure adds this endpoint itself when the Flexible Server is created in the
+  # subnet; declaring it keeps plan free of drift.
+  service_endpoints = ["Microsoft.Storage"]
+
+  delegation {
+    name = "postgresql"
+    service_delegation {
+      name    = "Microsoft.DBforPostgreSQL/flexibleServers"
+      actions = ["Microsoft.Network/virtualNetworks/subnets/join/action"]
+    }
+  }
+}
+
+# Peering in both directions: VM (10.0.1.0/24) <-> DB (10.1.1.0/24)
+resource "azurerm_virtual_network_peering" "main_to_db" {
+  name                      = "peer-main-to-db"
+  resource_group_name       = azurerm_resource_group.main.name
+  virtual_network_name      = azurerm_virtual_network.main.name
+  remote_virtual_network_id = azurerm_virtual_network.db.id
+}
+
+resource "azurerm_virtual_network_peering" "db_to_main" {
+  name                      = "peer-db-to-main"
+  resource_group_name       = azurerm_resource_group.main.name
+  virtual_network_name      = azurerm_virtual_network.db.name
+  remote_virtual_network_id = azurerm_virtual_network.main.id
+}
+
+# Private DNS zone: resolves psql-<prefix>.postgres.database.azure.com to the
+# private IP, but only from inside the linked VNets.
+resource "azurerm_private_dns_zone" "postgres" {
+  name                = "privatelink.postgres.database.azure.com"
+  resource_group_name = azurerm_resource_group.main.name
+
+  # Azure Policy adds a created-on tag after creation; ignore it so plan stays clean
+  lifecycle {
+    ignore_changes = [tags["created-on"]]
+  }
+}
+
+# Link to the main VNet: the VM resolves the DB name here
+resource "azurerm_private_dns_zone_virtual_network_link" "postgres" {
+  name                  = "postgres-dns-link"
+  resource_group_name   = azurerm_resource_group.main.name
+  private_dns_zone_name = azurerm_private_dns_zone.postgres.name
+  virtual_network_id    = azurerm_virtual_network.main.id
+
+  # Azure Policy adds a created-on tag after creation; ignore it so plan stays clean
+  lifecycle {
+    ignore_changes = [tags["created-on"]]
+  }
+}
+
+# Link to the DB VNet: required by the Flexible Server (zone must be linked to
+# the VNet it is integrated into)
+resource "azurerm_private_dns_zone_virtual_network_link" "postgres_db" {
+  name                  = "postgres-dns-link-db"
+  resource_group_name   = azurerm_resource_group.main.name
+  private_dns_zone_name = azurerm_private_dns_zone.postgres.name
+  virtual_network_id    = azurerm_virtual_network.db.id
+
+  # Azure Policy adds a created-on tag after creation; ignore it so plan stays clean
+  lifecycle {
+    ignore_changes = [tags["created-on"]]
+  }
+}
