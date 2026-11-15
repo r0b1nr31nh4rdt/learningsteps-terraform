@@ -54,3 +54,9 @@ variable "db_location" {
   type        = string
   default     = "francecentral"
 }
+
+variable "db_password_auth_enabled" {
+  description = "Allow password logins (psqladmin) on PostgreSQL. true for a fresh deploy (cloud-init/deploy.py bootstrap with the password); set false once scripts/setup-entra-db-auth.sh has switched the app to Entra ID."
+  type        = bool
+  default     = true
+}
