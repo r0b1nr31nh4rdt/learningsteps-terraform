@@ -159,16 +159,22 @@ resource "azurerm_resource_group_template_deployment" "block_ip_playbook" {
   template_content = file("${path.module}/templates/block-ip-playbook.json")
 
   parameters_content = jsonencode({
-    PlaybookName = { value = "playbook-block-ip-${var.prefix}" }
-    NsgName      = { value = azurerm_network_security_group.app.name }
+    playbookName = { value = "playbook-block-ip-${var.prefix}" }
+    nsgName      = { value = azurerm_network_security_group.app.name }
+    # Never auto-block the admin IP (would lock you out of SSH via the
+    # priority-100 deny rule) or loopback (NPMplus admin tunnel)
+    neverBlockIps = { value = [trimsuffix(var.admin_ip, "/32"), "127.0.0.1"] }
   })
 
   depends_on = [azurerm_sentinel_log_analytics_workspace_onboarding.main]
 }
 
 locals {
-  playbook_outputs      = jsondecode(azurerm_resource_group_template_deployment.block_ip_playbook.output_content)
-  playbook_resource_id  = local.playbook_outputs.playbookResourceId.value
+  playbook_outputs = jsondecode(azurerm_resource_group_template_deployment.block_ip_playbook.output_content)
+  # Built statically instead of read from the deployment outputs: outputs are
+  # "known after apply" on every template/parameter change (e.g. a new
+  # admin_ip), which would force-replace everything that references them.
+  playbook_resource_id  = "${azurerm_resource_group.main.id}/providers/Microsoft.Logic/workflows/playbook-block-ip-${var.prefix}"
   playbook_principal_id = local.playbook_outputs.playbookPrincipalId.value
 }
 
@@ -185,6 +191,11 @@ resource "azurerm_role_assignment" "playbook_network_contributor" {
   scope                = azurerm_network_security_group.app.id
   role_definition_name = "Network Contributor"
   principal_id         = local.playbook_principal_id
+  # The Logic App's managed identity only changes if the Logic App is
+  # recreated; ignore the transient "known after apply" on template updates.
+  lifecycle {
+    ignore_changes = [principal_id]
+  }
 }
 
 # Sentinel service principal → Microsoft Sentinel Automation Contributor on the Logic App
@@ -200,6 +211,11 @@ resource "azurerm_role_assignment" "playbook_sentinel_responder" {
   scope                = azurerm_log_analytics_workspace.main.id
   role_definition_name = "Microsoft Sentinel Responder"
   principal_id         = local.playbook_principal_id
+  # The Logic App's managed identity only changes if the Logic App is
+  # recreated; ignore the transient "known after apply" on template updates.
+  lifecycle {
+    ignore_changes = [principal_id]
+  }
 }
 
 # ── Sentinel Automation Rule: trigger playbook on High severity incident ───────

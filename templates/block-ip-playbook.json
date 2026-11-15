@@ -3,10 +3,14 @@
   "contentVersion": "1.0.0.0",
   "parameters": {
     "PlaybookName": {
-      "type": "string"
+      "type": "String"
     },
     "NsgName": {
-      "type": "string"
+      "type": "String"
+    },
+    "neverBlockIps": {
+      "type": "Array",
+      "defaultValue": []
     }
   },
   "variables": {
@@ -63,6 +67,10 @@
             "NsgName": {
               "defaultValue": "[parameters('NsgName')]",
               "type": "String"
+            },
+            "NeverBlockIps": {
+              "defaultValue": "[parameters('neverBlockIps')]",
+              "type": "Array"
             }
           },
           "triggers": {
@@ -78,6 +86,11 @@
                   "callback_url": "@{listCallbackUrl()}"
                 },
                 "path": "/incident-creation"
+              },
+              "runtimeConfiguration": {
+                "concurrency": {
+                  "runs": 1
+                }
               }
             }
           },
@@ -96,39 +109,137 @@
                 "path": "/entities/ip"
               }
             },
-            "For_each_IP": {
+            "Select_IPs": {
               "runAfter": {
-                "Entities_Get_IPs": ["Succeeded"]
+                "Entities_Get_IPs": [
+                  "Succeeded"
+                ]
               },
-              "type": "Foreach",
-              "foreach": "@body('Entities_Get_IPs')?['IPs']",
+              "type": "Select",
+              "inputs": {
+                "from": "@body('Entities_Get_IPs')?['IPs']",
+                "select": "@item()?['Address']"
+              }
+            },
+            "Filter_IPs": {
+              "runAfter": {
+                "Select_IPs": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Query",
+              "inputs": {
+                "from": "@body('Select_IPs')",
+                "where": "@and(not(empty(item())), not(contains(parameters('NeverBlockIps'), item())))"
+              }
+            },
+            "Has_IPs_to_block": {
+              "runAfter": {
+                "Filter_IPs": [
+                  "Succeeded"
+                ]
+              },
+              "type": "If",
+              "expression": {
+                "and": [
+                  {
+                    "greater": [
+                      "@length(body('Filter_IPs'))",
+                      0
+                    ]
+                  }
+                ]
+              },
               "actions": {
-                "Block_IP_in_NSG": {
+                "Get_Blocklist_Rule": {
                   "type": "Http",
                   "inputs": {
-                    "method": "PUT",
-                    "uri": "@{concat('https://management.azure.com/subscriptions/', parameters('SubscriptionId'), '/resourceGroups/', parameters('ResourceGroupName'), '/providers/Microsoft.Network/networkSecurityGroups/', parameters('NsgName'), '/securityRules/sentinel-block-', replace(items('For_each_IP')?['Address'], '.', '-'), '?api-version=2023-09-01')}",
-                    "headers": {
-                      "Content-Type": "application/json"
-                    },
-                    "body": {
-                      "properties": {
-                        "priority": 100,
-                        "protocol": "*",
-                        "access": "Deny",
-                        "direction": "Inbound",
-                        "sourceAddressPrefix": "@{items('For_each_IP')?['Address']}",
-                        "sourcePortRange": "*",
-                        "destinationAddressPrefix": "*",
-                        "destinationPortRange": "*",
-                        "description": "Auto-blocked by Sentinel — WAF attack detected"
-                      }
-                    },
+                    "method": "GET",
+                    "uri": "@{concat('https://management.azure.com/subscriptions/', parameters('SubscriptionId'), '/resourceGroups/', parameters('ResourceGroupName'), '/providers/Microsoft.Network/networkSecurityGroups/', parameters('NsgName'), '/securityRules/sentinel-blocklist?api-version=2023-09-01')}",
                     "authentication": {
                       "type": "ManagedServiceIdentity"
                     }
                   }
+                },
+                "Blocklist_readable": {
+                  "runAfter": {
+                    "Get_Blocklist_Rule": [
+                      "Succeeded",
+                      "Failed"
+                    ]
+                  },
+                  "type": "If",
+                  "expression": {
+                    "or": [
+                      {
+                        "equals": [
+                          "@outputs('Get_Blocklist_Rule')?['statusCode']",
+                          200
+                        ]
+                      },
+                      {
+                        "equals": [
+                          "@outputs('Get_Blocklist_Rule')?['statusCode']",
+                          404
+                        ]
+                      }
+                    ]
+                  },
+                  "actions": {
+                    "Merge_Blocklist": {
+                      "type": "Compose",
+                      "inputs": "@union(coalesce(body('Get_Blocklist_Rule')?['properties']?['sourceAddressPrefixes'], createArray()), if(empty(coalesce(body('Get_Blocklist_Rule')?['properties']?['sourceAddressPrefix'], '')), createArray(), createArray(body('Get_Blocklist_Rule')?['properties']?['sourceAddressPrefix'])), body('Filter_IPs'))"
+                    },
+                    "Put_Blocklist_Rule": {
+                      "runAfter": {
+                        "Merge_Blocklist": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "Http",
+                      "inputs": {
+                        "method": "PUT",
+                        "uri": "@{concat('https://management.azure.com/subscriptions/', parameters('SubscriptionId'), '/resourceGroups/', parameters('ResourceGroupName'), '/providers/Microsoft.Network/networkSecurityGroups/', parameters('NsgName'), '/securityRules/sentinel-blocklist?api-version=2023-09-01')}",
+                        "headers": {
+                          "Content-Type": "application/json"
+                        },
+                        "body": {
+                          "properties": {
+                            "priority": 100,
+                            "protocol": "*",
+                            "access": "Deny",
+                            "direction": "Inbound",
+                            "sourceAddressPrefixes": "@outputs('Merge_Blocklist')",
+                            "sourcePortRange": "*",
+                            "destinationAddressPrefix": "*",
+                            "destinationPortRange": "*",
+                            "description": "Auto-blocked by Sentinel - WAF attacks detected (managed by playbook)"
+                          }
+                        },
+                        "authentication": {
+                          "type": "ManagedServiceIdentity"
+                        }
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {
+                      "Abort_unreadable_blocklist": {
+                        "type": "Terminate",
+                        "inputs": {
+                          "runStatus": "Failed",
+                          "runError": {
+                            "code": "BlocklistUnreadable",
+                            "message": "@{concat('GET sentinel-blocklist returned ', string(outputs('Get_Blocklist_Rule')?['statusCode']), ' - not overwriting the blocklist')}"
+                          }
+                        }
+                      }
+                    }
+                  }
                 }
+              },
+              "else": {
+                "actions": {}
               }
             }
           }
@@ -154,11 +265,11 @@
   ],
   "outputs": {
     "PlaybookResourceId": {
-      "type": "string",
+      "type": "String",
       "value": "[resourceId('Microsoft.Logic/workflows', parameters('PlaybookName'))]"
     },
     "PlaybookPrincipalId": {
-      "type": "string",
+      "type": "String",
       "value": "[reference(resourceId('Microsoft.Logic/workflows', parameters('PlaybookName')), '2017-07-01', 'Full').identity.principalId]"
     }
   }

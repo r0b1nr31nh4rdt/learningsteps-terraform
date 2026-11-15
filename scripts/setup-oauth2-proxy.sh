@@ -48,6 +48,10 @@ OAUTH2_PROXY_COOKIE_SECRET=
 # verify the auth flow end-to-end (see handbook.md Day 3, Demo 4).
 OAUTH2_PROXY_OIDC_EXTRA_AUDIENCES=
 OAUTH2_PROXY_SKIP_JWT_BEARER_TOKENS=true
+# Entra accounts without a mail attribute (e.g. *.onmicrosoft.com users) have
+# no "email" claim; without this the callback fails with 500 "neither the
+# id_token nor the profileURL set an email". Found live on Day 3.
+OAUTH2_PROXY_OIDC_EMAIL_CLAIM=preferred_username
 EOF
 fi
 

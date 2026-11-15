@@ -34,11 +34,14 @@ resource "azurerm_linux_virtual_machine" "vm" {
   name                = "vm-${var.prefix}"
   location            = azurerm_resource_group.main.location
   resource_group_name = azurerm_resource_group.main.name
-  size                = "Standard_D2s_v6"
+  size                = var.vm_size
   admin_username      = var.vm_admin_username
   network_interface_ids = [
     azurerm_network_interface.vm.id
   ]
+
+  # Azure enables this automatically; set it explicitly so plan shows no drift
+  vm_agent_platform_updates_enabled = true
 
   admin_ssh_key {
     username   = var.vm_admin_username
@@ -93,9 +96,12 @@ resource "azurerm_linux_virtual_machine" "vm" {
   # own retry loop eventually connects and creates the table, but
   # deploy.py's separate seeding step (running moments later) can still
   # lose that race and find the table gone.
+  # Day 4: the allow_all firewall rule is gone; the VM reaches the DB only
+  # over the VNet peering, so that has to exist first.
   depends_on = [
     azurerm_postgresql_flexible_server.main,
-    azurerm_postgresql_flexible_server_firewall_rule.allow_all,
+    azurerm_virtual_network_peering.main_to_db,
+    azurerm_virtual_network_peering.db_to_main,
   ]
 
   # Azure Policy adds a created-on tag after creation; ignore it so plan stays clean
